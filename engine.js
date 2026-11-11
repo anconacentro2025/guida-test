@@ -1,18 +1,18 @@
-// ===== V7.3.4-755 · 02/10/26 =====
+// ===== V8.0-756 · 11/11/26 =====
 // engine.js — Ancona Centro Guida Ospiti
 // Contiene SOLO la logica (rendering, mappa, GPS, meteo, ecc). Richiede che data.js sia
 // caricato PRIMA di questo file nello stesso documento (le const/let di data.js sono
 // condivise come scope globale tra script classici caricati in sequenza).
 // Versione motore: v7 — bump solo quando si modifica la logica in questo file, indipendente
 // dalla versione generale della guida.
-    const NO_GPS_SECTIONS = ['apartment', 'contact', 'usefulinfo', 'vicino', 'esplora', 'info', 'feedback', 'trasporti', 'linkutili'];
+    const NO_GPS_SECTIONS = ['apartment', 'contact', 'vicino', 'esplora', 'feedback', 'trasporti'];
     const HOST_PHONE = '3356750269';
     const HOST_EMAIL = 'anconacentro@yahoo.com';
     const PHOTO_BASE = 'https://raw.githubusercontent.com/anconacentro2025/Guida-v-4.0/main/img/';
     // Unica fonte di verità per la versione cache.
     // Aggiornare solo questo valore ad ogni release — il SW lo riceve via postMessage,
     // non serve più modificare sw.js ad ogni versione.
-    const APP_CACHE_NAME = 'ancona-guida-v7.3.4-755';
+    const APP_CACHE_NAME = 'ancona-guida-v8.0-756';
     const HOME_COORDS = { lat: 43.6181895, lng: 13.5129489 };
     const headerSubTr = { it: 'Guida Ospiti · Piazza Roma 3', en: 'Guest Guide · Piazza Roma 3', de: 'Gästeführer · Piazza Roma 3', pl: 'Przewodnik dla gości · Piazza Roma 3' };
     const ANCONA_LAT = 43.6181895, ANCONA_LNG = 13.5129489;
@@ -58,11 +58,10 @@
     // quindi resta fuori da HOME_NAV_IDS (che pilota anche le pillole di navigazione in
     // alto) e viene inserito via splice() nell'array delle tile solo per la home, nella
     // posizione 7ª (tra Scopri di più e Feedback).
-    const HOME_NAV_IDS = ['apartment','info','contact','restaurants','vicino','esplora','feedback'];
+    const HOME_NAV_IDS = ['apartment','services','parcheggi','trasporti','contact','restaurants','vicino','esplora','feedback'];
     const NEARBY_IDS = ['mustsee','passetto','cardeto','porto'];
     const EXPLORE_IDS = ['beaches','portonovo','conero','borghi'];
-    const INFO_IDS = ['services','parcheggi','usefulinfo','trasporti','linkutili'];
-    const PICKER_CHILDREN = { vicino:NEARBY_IDS, esplora:EXPLORE_IDS, info:INFO_IDS };
+    const PICKER_CHILDREN = { vicino:NEARBY_IDS, esplora:EXPLORE_IDS };
 
     ;
 
@@ -73,13 +72,36 @@
     // le otto variabili separate gpsWatchId/gpsMarker/gpsCircle/gpsBoxCollapsed +
     // fsGpsWatchId/fsGpsMarker/fsGpsCircle/fsGpsBoxCollapsed.
     try { gpsConsentGiven = sessionStorage.getItem('gpsConsent'); } catch(e) {}
-    try {
-        const urlLang = new URLSearchParams(window.location.search).get('lang');
-        const stored = localStorage.getItem('guida_lang');
+    // V7.3.5: lingua automatica. Priorità: ?lang= nell'URL → scelta salvata → lingua del
+    // telefono (la prima delle preferite tra IT/EN/DE/PL) → inglese se nessuna è supportata.
+    function detectBrowserLang(valid) {
+        try {
+            const prefs = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || navigator.userLanguage || ''];
+            for (const l of prefs) {
+                const code = String(l || '').toLowerCase().split('-')[0];
+                if (valid.includes(code)) return code;
+            }
+        } catch(e) {}
+        return 'en';
+    }
+    (function initLang() {
         const valid = ['it','en','de','pl'];
+        let urlLang = null, stored = null;
+        try { urlLang = new URLSearchParams(window.location.search).get('lang'); } catch(e) {}
+        try { stored = localStorage.getItem('guida_lang'); } catch(e) {}
         if (urlLang && valid.includes(urlLang)) currentLang = urlLang;
         else if (stored && valid.includes(stored)) currentLang = stored;
-    } catch(e) {}
+        else currentLang = detectBrowserLang(valid);
+    })();
+    // Allinea il pulsante lingua evidenziato alla lingua realmente attiva (prima era sempre IT).
+    function syncLangButtons() {
+        document.documentElement.lang = currentLang;
+        document.querySelectorAll('.lang-btn').forEach(btn => {
+            const isActive = btn.id === 'btn-' + currentLang;
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
+        });
+    }
 
 
     function tr(it, en, de, pl) {
@@ -105,6 +127,7 @@
     }
     function setLang(lang) { currentLang=lang; document.documentElement.lang=lang; try{localStorage.setItem('guida_lang',lang);}catch(e){} document.querySelectorAll('.lang-btn').forEach(btn=>{ const isActive=btn.id==='btn-'+lang; btn.classList.toggle('active',isActive); btn.setAttribute('aria-checked',isActive?'true':'false'); }); if(leafletMap){leafletMap.remove();leafletMap=null;} if(homeStaticMap){homeStaticMap.remove();homeStaticMap=null;} _rf_lang=null; renderAll(); }
     document.querySelectorAll('.lang-btn').forEach(btn => { btn.addEventListener('click', function() { setLang(this.id.replace('btn-', '')); }); });
+    syncLangButtons();
 
     // V5.9: controllo dimensione testo (accessibilità) — scala il font-size della root,
     // così tutte le dimensioni in rem del foglio di stile si adattano di conseguenza.
@@ -238,6 +261,7 @@
     function closeSubItinerary() { currentSubItinerary=null; currentPlaceDetail=-1; placeDataMap={}; if(leafletMap){leafletMap.remove();leafletMap=null;} renderAll(); window.scrollTo({top:0,behavior:'smooth'}); }
 
     function goTo(i) {
+        currentSearchQuery=null; // l'evidenziazione della ricerca vale solo per la scheda aperta dal risultato
         // V5.11: il GPS non si spegne più automaticamente cambiando pagina — resta attivo
         // finché non è l'utente a premere "Spegni GPS". Marker/cerchio vanno comunque azzerati
         // perché legati all'istanza leafletMap che sta per essere distrutta: verranno ricreati
@@ -659,6 +683,7 @@
 
         document.getElementById('header-sub').textContent=tr(headerSubTr.it,headerSubTr.en,headerSubTr.de,headerSubTr.pl);
         document.documentElement.lang=currentLang;
+        const _si=document.getElementById('search-input'); if(_si)_si.placeholder=tr('Cerca...','Search...','Suchen...','Szukaj...');
         const hero=document.getElementById('hero'),nav=document.getElementById('nav'),cont=document.getElementById('content');
         // FIX #5 V5.0 27/06/26: ferma il countdown refresh quando non si è più in home
         if(currentSection!==-1) clearInterval(_countdownInterval);
@@ -689,7 +714,7 @@
         cont.innerHTML='<section class="section active"><div class="section-header"><div class="section-header-inner"><div class="section-icon" aria-hidden="true">'+s.icon+'</div><div><div class="section-title">'+tr(s.it,s.en,s.de,s.pl)+'</div></div></div></div><div class="cards">'+body+'<div class="goto-home"><button class="home-btn" id="home-btn">🏠 Home</button></div></div></section>';
         document.getElementById('home-btn')?.addEventListener('click',function(){goTo(-1);});
         document.getElementById('sub-back-btn')?.addEventListener('click',closeSubItinerary);
-        attachDetailListeners();attachPlaceSectionListeners();attachReachListeners();attachNavTileListeners();attachFeedbackListeners();
+        attachDetailListeners();attachPlaceSectionListeners();attachReachListeners();attachAptTabListeners();attachNavTileListeners();attachFeedbackListeners();
         if(currentPlaceDetail<0&&!NO_GPS_SECTIONS.includes(s.id)){
             const cardsEl=cont.querySelector('.cards'),gpsContainer=document.createElement('div');gpsContainer.className='gps-container';
             gpsContainer.innerHTML='<div class="gps-box"><div class="gps-row"><div class="gps-icon">🧭</div><div class="gps-text"></div><div class="gps-buttons"></div></div></div><div class="gps-icon-overlay" id="gps-overlay-icon">📍</div>';
@@ -826,7 +851,7 @@
         });
         const searchTile='<button class="nav-tile" onclick="document.getElementById(\'search-modal\').style.display=\'flex\';document.getElementById(\'search-input\').focus()" aria-label="'+tr('Cerca','Search','Suchen','Szukaj')+'"><div class="nav-tile-icon" aria-hidden="true">🔍</div><div class="nav-tile-label">'+tr('Cerca','Search','Suchen','Szukaj')+'</div></button>';
         // Cerca va tra Scopri di più (indice 5) e Feedback (indice 6, ultimo) — riga 4 colonna 1
-        tiles.splice(6,0,searchTile);
+        tiles.splice(tiles.length-1,0,searchTile);
         const tilesWithSearch=tiles.join('');
         const installBtnHtml='<button id="install-btn" class="install-btn" style="display:none">📲 '+tr('Aggiungi alla schermata Home','Add to Home Screen','Zum Startbildschirm hinzufügen','Dodaj do ekranu głównego')+'</button>';
         const whatsappBtnHtml='<a href="https://wa.me/39'+HOST_PHONE+'" target="_blank" rel="noopener noreferrer" class="home-whatsapp-btn" aria-label="Contatta l\'host su WhatsApp">💬 '+tr('Live Chat','Live Chat','Live-Chat','Czat na żywo')+'</a>';
@@ -834,9 +859,7 @@
         const meteoHtml=meteoWidgetHtml();
         const pcAlertHtml=civilProtectionWidgetHtml();
         const socialInfoHtml='<div style="padding:6px 16px 0;font-size:.75rem;color:var(--muted);text-align:center">'+tr('Informazioni e aggiornamenti continui sui profili social','Constant information and updates on social profiles','Ständige Informationen und Updates auf den Social-Media-Profilen','Stałe informacje i aktualizacje na profilach społecznościowych')+'</div>';
-        // V5.5: banner Ancona Capitale Italiana della Cultura 2028 (dossier "Ancona. Questo adesso", ancona2028.it)
-        const cultura2028Html='<a href="https://ancona2028.it/" target="_blank" rel="noopener noreferrer" class="cultura2028-banner"><span class="cultura2028-emoji" aria-hidden="true">🎭</span><div><div class="cultura2028-title">Ancona 2028</div><div class="cultura2028-sub">'+tr('Capitale Italiana della Cultura','Italian Capital of Culture','Italienische Kulturhauptstadt','Włoska Stolica Kultury')+'</div></div><span class="cultura2028-arrow" aria-hidden="true">→</span></a>';
-        const html='<section class="section active"><div class="home-welcome"><div class="home-welcome-left"><img src="'+hostImgSrc+'" alt="Foto dell\'host" class="host-photo" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\';"><div class="host-photo-placeholder" style="display:none">👋</div></div><div class="home-welcome-right"><div class="home-welcome-title">'+tr('Benvenuti!','Welcome!','Willkommen!','Witamy!')+'</div><div class="home-welcome-sub">'+tr('Siete in Piazza Roma, nel cuore pedonale di Ancona, a pochi passi dal porto e dai principali monumenti della città. Questa guida vi accompagnerà durante tutto il soggiorno, con itinerari, luoghi da scoprire, indirizzi selezionati e informazioni utili, raccolti e consigliati personalmente dall\'host.','You are in Piazza Roma, in the heart of Ancona\'s pedestrian centre, just steps from the port and the city\'s main monuments. This guide will accompany you throughout your stay, with itineraries, places to discover, selected addresses and useful information, personally collected and recommended by your host.','Sie sind auf der Piazza Roma, im Herzen von Anconas Fußgängerzone, nur wenige Schritte vom Hafen und den wichtigsten Denkmälern der Stadt entfernt. Dieser Leitfaden begleitet Sie während Ihres gesamten Aufenthalts mit Routen, Orten zum Entdecken, ausgewählten Adressen und nützlichen Informationen, die persönlich von Ihrem Gastgeber zusammengestellt und empfohlen wurden.','Jesteście na Piazza Roma, w sercu pieszej strefy Ankony, zaledwie kilka kroków od portu i głównych zabytków miasta. Ten przewodnik będzie Wam towarzyszyć przez cały pobyt, z trasami, miejscami do odkrycia, wybranymi adresami i przydatnymi informacjami, osobiście zebranymi i rekomendowanymi przez gospodarza.')+'</div></div>'+whatsappBtnHtml+'</div>'+socialInfoHtml+installBtnHtml+countdownHtml+'<div class="widgets-row">'+meteoHtml+pcAlertHtml+'</div>'+cultura2028Html+'<div class="nav-grid">'+tilesWithSearch+'</div>'+'</section>';
+        const html='<section class="section active"><div class="home-welcome"><div class="home-welcome-left"><img src="'+hostImgSrc+'" alt="Foto dell\'host" class="host-photo" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\';"><div class="host-photo-placeholder" style="display:none">👋</div></div><div class="home-welcome-right"><div class="home-welcome-title">'+tr('Benvenuti!','Welcome!','Willkommen!','Witamy!')+'</div><div class="home-welcome-sub">'+tr('Siete in Piazza Roma, nel cuore pedonale di Ancona, a pochi passi dal porto e dai principali monumenti della città. Questa guida vi accompagnerà durante tutto il soggiorno, con itinerari, luoghi da scoprire, indirizzi selezionati e informazioni utili, raccolti e consigliati personalmente dall\'host.','You are in Piazza Roma, in the heart of Ancona\'s pedestrian centre, just steps from the port and the city\'s main monuments. This guide will accompany you throughout your stay, with itineraries, places to discover, selected addresses and useful information, personally collected and recommended by your host.','Sie sind auf der Piazza Roma, im Herzen von Anconas Fußgängerzone, nur wenige Schritte vom Hafen und den wichtigsten Denkmälern der Stadt entfernt. Dieser Leitfaden begleitet Sie während Ihres gesamten Aufenthalts mit Routen, Orten zum Entdecken, ausgewählten Adressen und nützlichen Informationen, die persönlich von Ihrem Gastgeber zusammengestellt und empfohlen wurden.','Jesteście na Piazza Roma, w sercu pieszej strefy Ankony, zaledwie kilka kroków od portu i głównych zabytków miasta. Ten przewodnik będzie Wam towarzyszyć przez cały pobyt, z trasami, miejscami do odkrycia, wybranymi adresami i przydatnymi informacjami, osobiście zebranymi i rekomendowanymi przez gospodarza.')+'</div></div>'+whatsappBtnHtml+'</div>'+socialInfoHtml+installBtnHtml+countdownHtml+'<div class="widgets-row">'+meteoHtml+pcAlertHtml+'</div>'+'<div class="nav-grid">'+tilesWithSearch+'</div>'+'</section>';
         cont.innerHTML=html;
         // FIX #5 V5.0 27/06/26: avvia refresh countdown se presente
         if(countdownHtml) startCountdownRefresh(); else clearInterval(_countdownInterval);
@@ -867,412 +890,209 @@
         document.querySelectorAll('.nav-tile').forEach(btn=>btn.addEventListener('click',function(){goTo(parseInt(this.dataset.index));}));
     }
 
-    function getAllPois(){
-        const all=[];
-        // Itinerari principali
-        if(appData.mustsee)all.push(...appData.mustsee.map(p=>{p.section='mustsee';return p;}));
-        if(appData.passetto)all.push(...appData.passetto.map(p=>{p.section='passetto';return p;}));
-        if(appData.cardeto)all.push(...appData.cardeto.map(p=>{p.section='cardeto';return p;}));
-        if(appData.porto?.points)all.push(...appData.porto.points.map(p=>{p.section='porto';return p;}));
-        if(appData.beaches)all.push(...appData.beaches.map(p=>{p.section='beaches';return p;}));
-        if(appData.borghi)all.push(...appData.borghi.map(p=>{p.section='borghi';return p;}));
-        // Portonovo
-        if(appData.portonovo?.points)all.push(...appData.portonovo.points.map(p=>{p.section='portonovo';return p;}));
-        // Ristoranti e servizi
-        if(appData.restaurants)all.push(...appData.restaurants.map(p=>{p.section='restaurants';return p;}));
-        if(appData.parking)all.push(...appData.parking.map(p=>{p.section='parcheggi';return p;}));
-        if(appData.services?.supermarkets)all.push(...appData.services.supermarkets.map(p=>{p.section='services';return p;}));
-        if(appData.services?.other)all.push(...appData.services.other.map(p=>{p.section='services';return p;}));
-        // Usefulinfo sottosezioni
-        if(appData.usefulinfo?.gastronomy)all.push(...appData.usefulinfo.gastronomy.map(p=>{p.section='usefulinfo';return p;}));
-        if(appData.usefulinfo?.nightlife)all.push(...appData.usefulinfo.nightlife.map(p=>{p.section='usefulinfo';return p;}));
-        if(appData.usefulinfo?.shopping)all.push(...appData.usefulinfo.shopping.map(p=>{p.section='usefulinfo';return p;}));
-        return all;
+    // ===================== RICERCA (V7.3.5) =====================
+    // Indice unico costruito dalle stesse fonti che disegnano l'app (POI, card Appartamento,
+    // Trasporti, Gastronomia, blocchi Vicino a piedi, Contatti, Link utili). Cerca nei NOMI e nei
+    // testi, ignora gli accenti, ogni parola digitata deve iniziare una parola del testo.
+    // Il risultato è un elenco (non più un risultato alla volta) con la sezione di appartenenza.
+    let currentSearchResults=[];
+    let _searchIndex=null,_searchIndexLang=null;
+
+    function normSearch(str){ return String(str||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ł/g,'l'); }
+    // Radice della parola: toglie le vocali finali (solo se resta di almeno 4 lettere) così
+    // singolare e plurale si trovano (tramonto/tramonti, spiaggia/spiagge, ristorante/ristoranti).
+    function stemTok(t){ if(t.length<6)return t; const s=t.replace(/[aeiou]+$/,''); return s.length>=4?s:t; }
+    function searchTokens(raw){ return normSearch(raw).split(/\s+/).filter(Boolean).map(stemTok); }
+    function escRe(s){ return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
+    function escHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+    // Testo semplice da un frammento HTML (i tag possono contenere '>' dentro gli attributi onclick).
+    function plainText(html){
+        if(!html)return '';
+        return String(html)
+            .replace(/\{\{GOTO:[a-z]+:([^}]+)\}\}/g,'$1')
+            .replace(/<br\s*\/?>|<\/p>|<\/div>/gi,' ')
+            .replace(/<(?:"[^"]*"|'[^']*'|[^'">])*>/g,'')
+            .replace(/&laquo;|&raquo;/g,'"').replace(/&nbsp;/g,' ').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&')
+            .replace(/\s+/g,' ').trim();
     }
-    function globalSearch(query){
-        const cleanHtml=(text)=>{
-            if(!text)return "";
-            return text.replace(/<[^>]*>/g,"").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&");
-        };
-        if(!query||query.trim().length===0){hideSearchModal();return;}
-        query=query.toLowerCase();
-        let results=[];
-        const seen=new Set();
-        
-        // Lingua attiva — UNICA fonte per il filtro linguistico
-        const langPrefix={it:'it',en:'en',de:'de',pl:'pl'};
-        const prefix=langPrefix[currentLang]||'it';
-        const longPrefix=prefix+'Long';
-        
-        // FUNZIONE HELPER: Cerca in un oggetto per la lingua attiva (short e long)
-        const searchInObjectByLang=(obj,section,objName)=>{
-            if(!obj)return;
-            
-            // Prova il campo short (it, en, de, pl)
-            const shortVal=obj[prefix];
-            if(shortVal&&typeof shortVal==='string'){
-                const cleanShort=cleanHtml(shortVal).toLowerCase();
-                if(cleanShort.includes(query)){
-                    const plainText=cleanHtml(shortVal);
-                    const excerpt=createSearchExcerpt(plainText,query);
-                    const poiKey=(obj.name||objName)+'_'+section+'_short';
-                    if(!seen.has(poiKey)){
-                        seen.add(poiKey);
-                        results.push({
-                            type:'match',
-                            name:obj.name||objName||'',
-                            section:section||'',
-                            text:excerpt,
-                            poi:obj,
-                            field:prefix,
-                            queryWord:query,
-                            plainText:plainText
-                        });
-                        return;
-                    }
-                }
-            }
-            
-            // Prova il campo long (itLong, enLong, deLong, plLong)
-            const longVal=obj[longPrefix];
-            if(longVal&&typeof longVal==='string'){
-                const cleanLong=cleanHtml(longVal).toLowerCase();
-                if(cleanLong.includes(query)){
-                    const plainText=cleanHtml(longVal);
-                    const excerpt=createSearchExcerpt(plainText,query);
-                    const poiKey=(obj.name||objName)+'_'+section+'_long';
-                    if(!seen.has(poiKey)){
-                        seen.add(poiKey);
-                        results.push({
-                            type:'match',
-                            name:obj.name||objName||'',
-                            section:section||'',
-                            text:excerpt,
-                            poi:obj,
-                            field:longPrefix,
-                            queryWord:query,
-                            plainText:plainText
-                        });
-                        return;
-                    }
-                }
-            }
-        };
-        
-        // RICERCA 1: In tutti i POI (mustsee, passetto, cardeto, etc.)
-        const allPois=getAllPois();
-        for(let poi of allPois){
-            searchInObjectByLang(poi, poi.section||'');
+    // Evidenzia le parole cercate in un testo semplice (escape=true) o in HTML (escape=false: tag ed entità protetti).
+    function hlText(str,tokens,escape){
+        const n=normSearch(str);
+        if(n.length!==str.length||!tokens.length)return escape?escHtml(str):str;
+        const mark=new Array(str.length).fill(false);
+        tokens.forEach(function(t){
+            const re=new RegExp('(^|[^a-z0-9])('+escRe(t)+')','g'); let m;
+            while((m=re.exec(n))){ const st=m.index+m[1].length; for(let k=st;k<st+t.length&&k<mark.length;k++)mark[k]=true; if(m[0].length===0)re.lastIndex++; }
+        });
+        let out='',open=false;
+        for(let i=0;i<str.length;i++){
+            if(mark[i]&&!open){out+='<strong style="color:#C8A45A;font-weight:600">';open=true;}
+            if(!mark[i]&&open){out+='</strong>';open=false;}
+            out+=escape?escHtml(str[i]):str[i];
         }
-        
-        // RICERCA 2: In apartment (ogni campo è un oggetto multilingua {it:'...', en:'...', ...})
-        if(appData.apartment){
-            for(let key in appData.apartment){
-                const fieldObj=appData.apartment[key];
-                // Controlla se è un oggetto multilingua
-                if(typeof fieldObj==='object'&&fieldObj!==null&&!Array.isArray(fieldObj)){
-                    const val=fieldObj[prefix];
-                    if(val&&typeof val==='string'){
-                        const cleanVal=cleanHtml(val).toLowerCase();
-                        if(cleanVal.includes(query)){
-                            const plainText=cleanHtml(val);
-                            const excerpt=createSearchExcerpt(plainText,query);
-                            const poiKey='apartment_'+key;
-                            if(!seen.has(poiKey)){
-                                seen.add(poiKey);
-                                results.push({
-                                    type:'match',
-                                    name:tr('Appartamento','Apartment','Wohnung','Mieszkanie'),
-                                    section:'apartment',
-                                    text:excerpt,
-                                    poi:appData.apartment,
-                                    field:key,
-                                    queryWord:query,
-                                    plainText:plainText
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        
-        // RICERCA 3: In contact (ogni campo è un oggetto multilingua {it:'...', en:'...', ...})
-        if(appData.contact){
-            for(let key in appData.contact){
-                const fieldObj=appData.contact[key];
-                if(typeof fieldObj==='object'&&fieldObj!==null&&!Array.isArray(fieldObj)){
-                    const val=fieldObj[prefix];
-                    if(val&&typeof val==='string'){
-                        const cleanVal=cleanHtml(val).toLowerCase();
-                        if(cleanVal.includes(query)){
-                            const plainText=cleanHtml(val);
-                            const excerpt=createSearchExcerpt(plainText,query);
-                            const poiKey='contact_'+key;
-                            if(!seen.has(poiKey)){
-                                seen.add(poiKey);
-                                results.push({
-                                    type:'match',
-                                    name:tr('Contatti','Contact','Kontakt','Kontakt'),
-                                    section:'contact',
-                                    text:excerpt,
-                                    poi:appData.contact,
-                                    field:key,
-                                    queryWord:query,
-                                    plainText:plainText
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        
-        // RICERCA 4: In gastronomy.intro
-        if(appData.gastronomy&&appData.gastronomy.intro){
-            const introObj=appData.gastronomy.intro;
-            const val=introObj[prefix];
-            if(val&&typeof val==='string'){
-                const cleanVal=cleanHtml(val).toLowerCase();
-                if(cleanVal.includes(query)){
-                    const plainText=cleanHtml(val);
-                    const excerpt=createSearchExcerpt(plainText,query);
-                    const poiKey='gastronomy_intro';
-                    if(!seen.has(poiKey)){
-                        seen.add(poiKey);
-                        results.push({
-                            type:'match',
-                            name:tr('Gastronomia','Gastronomy','Gastronomie','Gastronomia'),
-                            section:'usefulinfo',
-                            text:excerpt,
-                            poi:introObj,
-                            field:prefix,
-                            queryWord:query,
-                            plainText:plainText
-                        });
-                    }
-                }
-            }
-        }
-        
-        // RICERCA 5: In gastronomy.hostTip
-        if(appData.gastronomy&&appData.gastronomy.hostTip){
-            const tipObj=appData.gastronomy.hostTip;
-            const val=tipObj[prefix];
-            if(val&&typeof val==='string'){
-                const cleanVal=cleanHtml(val).toLowerCase();
-                if(cleanVal.includes(query)){
-                    const plainText=cleanHtml(val);
-                    const excerpt=createSearchExcerpt(plainText,query);
-                    const poiKey='gastronomy_hosttip';
-                    if(!seen.has(poiKey)){
-                        seen.add(poiKey);
-                        results.push({
-                            type:'match',
-                            name:tr('Gastronomia - Consiglio','Gastronomy - Host Tip','Gastronomie - Tipp','Gastronomia - Porada'),
-                            section:'usefulinfo',
-                            text:excerpt,
-                            poi:tipObj,
-                            field:prefix,
-                            queryWord:query,
-                            plainText:plainText
-                        });
-                    }
-                }
-            }
-        }
-        
-        // RICERCA 6: In gastronomy.dishes[] — come POI (hanno it, en, de, pl direttamente)
-        if(appData.gastronomy&&appData.gastronomy.dishes&&Array.isArray(appData.gastronomy.dishes)){
-            for(let dish of appData.gastronomy.dishes){
-                searchInObjectByLang(dish, 'usefulinfo', dish.name);
-            }
-        }
-        
-        if(results.length===0){
-            showSearchResultsEmpty(query);
-        }else{
-            showSearchResults(results,query);
-        }
+        if(open)out+='</strong>';
+        return out;
     }
-    
-    function createSearchExcerpt(text,query){
-        if(!text||!query)return text.substring(0,150)+'...';
-        const lower=text.toLowerCase();
-        const index=lower.indexOf(query);
-        if(index===-1)return text.substring(0,150)+'...';
-        
-        // Centra l'excerpt attorno alla parola trovata
-        const start=Math.max(0,index-50);
-        const end=Math.min(text.length,index+query.length+100);
-        let excerpt=text.substring(start,end);
-        
-        // Aggiungi ellissi
-        if(start>0)excerpt='...'+excerpt;
-        if(end<text.length)excerpt=excerpt+'...';
-        
-        // Highlight della parola con <strong>
-        excerpt=excerpt.replace(new RegExp('('+query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi'),'<strong style="color:#C8A45A;font-weight:600">$1</strong>');
-        
-        return excerpt;
+    function hlHtml(html,tokens){
+        return String(html).split(/(<(?:"[^"]*"|'[^']*'|[^'">])*>|&[a-zA-Z0-9#]+;)/).map(function(part,i){return i%2===1?part:hlText(part,tokens,false);}).join('');
     }
-    
-    function showSearchResults(results,query){
-        const modal=document.getElementById('search-modal');
-        const resultsList=document.getElementById('search-results-list');
-        const counter=document.getElementById('search-counter');
-        
-        if(results.length===0){
-            resultsList.innerHTML='<div class="search-no-results">'+tr('Nessun risultato per ','No results for ','Keine Ergebnisse für ','Brak wyników dla ')+'<strong>'+query+'</strong></div>';
-            counter.textContent='0';
-            modal.style.display='flex';
-            return;
-        }
-        
-        currentSearchResults=results;
-        currentSearchIndex=0;
-        updateSearchDisplay();
-        modal.style.display='flex';
-    }
-    
-    function clearAndCloseSearch(){
-        const input=document.getElementById('search-input');
-        if(input)input.value='';
-        currentSearchQuery=null;
-        currentSearchResults=[];
-        currentSearchIndex=0;
-        hideSearchModal();
-    }
-    
-    function showSearchResultsEmpty(query){
-        const modal=document.getElementById('search-modal');
-        const resultsList=document.getElementById('search-results-list');
-        const counter=document.getElementById('search-counter');
-        resultsList.innerHTML='<div class="search-no-results" style="padding:20px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:16px">'+
-            '<p>'+tr('Nessun risultato per ','No results for ','Keine Ergebnisse für ','Brak wyników dla ')+'<strong>'+query+'</strong></p>'+
-            '<button type="button" style="padding:10px 20px;background:#1a3a52;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:14px" onclick="clearAndCloseSearch()">'+tr('Chiudi','Close','Schließen','Zamknij')+'</button>'+
-            '</div>';
-        counter.textContent='0';
-        modal.style.display='flex';
-    }
-    
     function highlightWordInText(text,query){
         if(!text||!query)return text;
-        const regex=new RegExp('('+query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi');
-        return text.replace(regex,'<strong style="color:#C8A45A;font-weight:600">$1</strong>');
+        return hlHtml(text,searchTokens(query));
     }
-    
-    function updateSearchDisplay(){
-        if(currentSearchResults.length===0)return;
-        const result=currentSearchResults[currentSearchIndex];
-        const resultsList=document.getElementById('search-results-list');
-        const counter=document.getElementById('search-counter');
-        
-        counter.textContent=(currentSearchIndex+1)+' di '+currentSearchResults.length;
-        
-        resultsList.innerHTML='<div class="search-result-item search-result-active" style="background:#e8f5e9;border-left:4px solid var(--navy-2);padding:12px;border-radius:8px;cursor:pointer" onclick="navigateToSearchResult('+currentSearchIndex+')">'+
-            '<div class="search-result-name" style="font-weight:600;color:var(--navy-2);margin-bottom:8px">'+result.name+'</div>'+
-            '<div class="search-result-text" style="font-size:.85rem;color:#333;line-height:1.4">'+result.text+'</div>'+
-            '</div>';
+    function secLabel(id){ const s=sections.find(function(x){return x.id===id;}); return s?tr(s.it,s.en,s.de,s.pl):id; }
+    function secPath(id){
+        const parent=Object.keys(PICKER_CHILDREN).find(function(k){return PICKER_CHILDREN[k].includes(id);});
+        return parent?secLabel(parent)+' › '+secLabel(id):secLabel(id);
     }
-    
-    function navigateToSearchResult(index){
-        if(!currentSearchResults[index])return;
-        const result=currentSearchResults[index];
-        const poi=result.poi;
-        currentSearchQuery=result.queryWord;
+    function searchScrollTo(sel){ const el=document.querySelector(sel); if(el&&el.scrollIntoView)el.scrollIntoView({behavior:'smooth',block:'center'}); }
+    function openGastroBlock(){
+        const b=document.getElementById('gastroDeep'); if(!b)return;
+        b.classList.add('open'); const t=b.previousElementSibling;
+        if(t){t.classList.add('open');t.setAttribute('aria-expanded','true');}
+    }
+
+    function buildSearchIndex(){
+        const idx=[];
+        const add=function(title,path,text,go,extra){ const pt=plainText(text); idx.push({title:title,path:path,text:pt,nTitle:normSearch(title),nText:normSearch(pt),nExtra:normSearch(extra||''),go:go}); };
+        const sectionIndex=function(id){return sections.findIndex(function(s){return s.id===id;});};
+
+        // 1) Tutti i luoghi (nome tradotto + nome originale + testi breve/lungo/note nella lingua attiva)
+        const sources=[
+            ['mustsee',function(){return appData.mustsee.slice().sort(sortMustSee);}],
+            ['passetto',function(){return appData.passetto||[];}],
+            ['cardeto',function(){return appData.cardeto||[];}],
+            ['porto',function(){return appData.porto.points||[];}],
+            ['beaches',function(){return appData.beaches||[];}],
+            ['portonovo',function(){return appData.portonovo.points||[];}],
+            ['conero',function(){return appData.conero.points||[];}],
+            ['borghi',function(){return appData.borghi||[];}],
+            ['restaurants',function(){return appData.restaurants||[];}],
+            ['parcheggi',function(){return appData.parking||[];}],
+            ['services',function(){return [].concat(appData.services.supermarkets||[],appData.services.other||[]);}]
+        ];
+        const seen=new Set();
+        sources.forEach(function(src){
+            const secId=src[0];
+            src[1]().forEach(function(p){
+                if(seen.has(p))return; seen.add(p);
+                const text=[p.name,tr(p.it,p.en,p.de,p.pl),tr(p.itLong||'',p.enLong||'',p.deLong||'',p.plLong||''),tr(p.itNote||'',p.enNote||'',p.deNote||'',p.plNote||''),tr(p.itPhoto||'',p.enPhoto||'',p.dePhoto||'',p.plPhoto||'')].join(' ');
+                // extra: parole-chiave non mostrate (nome della sezione; per i supermercati anche i sinonimi)
+                const extra=secPath(secId)+(secId==='services'?' '+tr('supermercato mercato spesa alimentari','supermarket market groceries food','Supermarkt Markt Lebensmittel','supermarket targ zakupy spożywcze'):'');
+                add(getName(p),secPath(secId),text,function(q){
+                    goTo(sectionIndex(secId));
+                    const i=currentSectionPlaces.indexOf(p);
+                    if(i>=0){currentSearchQuery=q;selectPlaceDetail(i);}
+                },extra);
+            });
+        });
+
+        // 2) Appartamento: una voce per card + una per ogni tab di "Come raggiungerci"
+        const aptIdx=function(){return sectionIndex('apartment');};
+        const groupLabel={};aptGroups().forEach(function(g){groupLabel[g.id]=g.label;});
+        apartmentCards().forEach(function(c){
+            add(c.title,secLabel('apartment')+' › '+groupLabel[c.group],c.body,function(){
+                goTo(aptIdx());window._toggleAptTab(c.group);searchScrollTo('[data-card="'+c.key+'"]');
+            });
+        });
+        const reach=appData.apartment.reach||{};
+        apartmentReachTabs().forEach(function(t){
+            const e=reach[t.key]; if(!e)return;
+            add(tr('Come raggiungerci','How to reach us','Anreise','Jak do nas dotrzeć')+' – '+t.label,secLabel('apartment')+' › '+groupLabel.arrivo,tr(e.it,e.en,e.de,e.pl),function(){
+                goTo(aptIdx());window._toggleAptTab('arrivo');window._toggleReach(t.key);searchScrollTo('[data-card="reach"]');
+            });
+        });
+
+        // 3) Trasporti
+        (appData.transport||[]).forEach(function(item,i){
+            add(tr(item.it,item.en,item.de,item.pl),secLabel('trasporti'),tr(item.itBody,item.enBody,item.deBody,item.plBody),function(){
+                goTo(sectionIndex('trasporti'));searchScrollTo('[data-tblock="'+i+'"]');
+            });
+        });
+
+        // 4) Gastronomia (dentro Ristoranti)
+        const g=appData.gastronomy;
+        const gPath=secLabel('restaurants')+' › '+tr('Prodotti tipici e Gastronomia','Local Products & Gastronomy','Lokale Produkte & Gastronomie','Produkty regionalne i gastronomia');
+        const gGo=function(){goTo(sectionIndex('restaurants'));openGastroBlock();searchScrollTo('[data-tip="gastro"]');};
+        add(tr('Prodotti tipici e Gastronomia','Local Products & Gastronomy','Lokale Produkte & Gastronomie','Produkty regionalne i gastronomia'),secLabel('restaurants'),tr(g.intro.it,g.intro.en,g.intro.de,g.intro.pl)+' '+tr(g.hostTip.it,g.hostTip.en,g.hostTip.de,g.hostTip.pl),gGo);
+        g.dishes.forEach(function(d){ add(d.name,gPath,tr(d.it,d.en,d.de,d.pl),gGo); });
+
+        // 5) Blocchi di Vicino a piedi (tramonti, alba, shopping) e Link utili in Scopri di più
+        const B=getInfoBlocks();
+        ['sunset','dawn','shopping'].forEach(function(k){
+            const m=/practical-title">([^<]*)</.exec(B[k]||''); if(!m)return;
+            add(plainText(m[1]),secLabel('vicino'),B[k],function(){goTo(sectionIndex('vicino'));searchScrollTo('[data-tip="'+k+'"]');});
+        });
+        add(tr('Link utili','Useful links','Nützliche Links','Przydatne linki'),secLabel('esplora'),renderLinkUtili(),function(){goTo(sectionIndex('esplora'));searchScrollTo('[data-tip="links"]');});
+
+        // 6) Contatti, emergenze e recapiti
+        add(secLabel('contact'),secLabel('contact'),renderContact(),function(){goTo(sectionIndex('contact'));});
+        return idx;
+    }
+    function getSearchIndex(){
+        if(!_searchIndex||_searchIndexLang!==currentLang){_searchIndex=buildSearchIndex();_searchIndexLang=currentLang;}
+        return _searchIndex;
+    }
+    function wordStart(hay,tok){ return new RegExp('(^|[^a-z0-9])'+escRe(tok)).test(hay); }
+
+    function globalSearch(raw){
+        const q=String(raw||'').trim();
+        const nq=normSearch(q);
+        if(nq.length<2){currentSearchResults=[];renderSearchResults('',[],[]);return;}
+        const tokens=searchTokens(q);
+        const found=[];
+        getSearchIndex().forEach(function(e,order){
+            const hay=e.nTitle+' | '+e.nText+' | '+e.nExtra;
+            if(!tokens.every(function(t){return wordStart(hay,t);}))return;
+            const inTitle=tokens.every(function(t){return wordStart(e.nTitle,t);});
+            let score=inTitle?100:50;
+            if(inTitle&&e.nTitle.indexOf(tokens[0])===0)score+=20;
+            found.push({e:e,q:q,score:score,order:order});
+        });
+        found.sort(function(a,b){return b.score-a.score||a.order-b.order;});
+        currentSearchResults=found.slice(0,50);
+        renderSearchResults(q,currentSearchResults,tokens);
+    }
+    function searchExcerpt(e,tokens){
+        const t=e.text,n=e.nText;
+        if(n.length!==t.length)return escHtml(t.substring(0,150))+(t.length>150?'…':'');
+        let pos=-1;
+        for(let i=0;i<tokens.length&&pos<0;i++){const m=new RegExp('(^|[^a-z0-9])'+escRe(tokens[i])).exec(n);if(m)pos=m.index+m[1].length;}
+        if(pos<0)return escHtml(t.substring(0,150))+(t.length>150?'…':'');
+        const start=Math.max(0,pos-50),end=Math.min(t.length,pos+130);
+        return (start>0?'…':'')+hlText(t.substring(start,end),tokens,true)+(end<t.length?'…':'');
+    }
+    function renderSearchResults(q,results,tokens){
+        const list=document.getElementById('search-results-list'),counter=document.getElementById('search-counter');
+        if(!list||!counter)return;
+        if(!q){list.innerHTML='';counter.textContent='';return;}
+        if(!results.length){
+            list.innerHTML='<div class="search-no-results">'+tr('Nessun risultato per ','No results for ','Keine Ergebnisse für ','Brak wyników dla ')+'<strong>'+escHtml(q)+'</strong></div>';
+            counter.textContent='0';return;
+        }
+        counter.textContent=results.length+' '+tr(results.length===1?'risultato':'risultati','results','Ergebnisse','wyników');
+        list.innerHTML=results.map(function(r,i){
+            return '<div class="search-result-item" onclick="navigateToSearchResult('+i+')"><div class="search-result-name">'+escHtml(r.e.title)+'</div><div style="font-size:.68rem;color:var(--gold);font-weight:600;margin-bottom:3px">'+escHtml(r.e.path)+'</div><div class="search-result-text">'+searchExcerpt(r.e,tokens)+'</div></div>';
+        }).join('');
+    }
+    function navigateToSearchResult(i){
+        const r=currentSearchResults[i]; if(!r)return;
         hideSearchModal();
-        
-        // Trova l'indice della sezione
-        const sectionId=poi.section||'usefulinfo';
-        const sectionIdx=sections.findIndex(s=>s.id===sectionId);
-        if(sectionIdx===-1)return;
-        
-        // Ottieni i dati della sezione
-        const sectionData=getSectionData(sectionId);
-        
-        // Trova l'indice del POI per reference (identità di oggetto)
-        let placeIdx=sectionData.findIndex(p=>p===poi);
-        
-        // Se non trovato per reference, cerca per nome (case-insensitive)
-        if(placeIdx===-1&&poi.name){
-            const poiNameLower=poi.name.toLowerCase();
-            placeIdx=sectionData.findIndex(p=>p.name&&p.name.toLowerCase()===poiNameLower);
-        }
-        
-        // Se ANCORA non trovato, cerca il primo match parziale (fallback)
-        if(placeIdx===-1&&poi.name){
-            const poiNameLower=poi.name.toLowerCase();
-            placeIdx=sectionData.findIndex(p=>p.name&&p.name.toLowerCase().includes(poiNameLower));
-        }
-        
-        // Naviga alla sezione
-        goTo(sectionIdx);
-        
-        // DOPO che goTo() ha finito, imposta il detail e renderizza
-        setTimeout(()=>{
-            if(placeIdx>=0){
-                currentPlaceDetail=placeIdx;
-                renderAll();
-                // Scrolla al testo evidenziato
-                setTimeout(()=>{
-                    let firstHighlight=document.querySelector('.place-desc strong');
-                    if(!firstHighlight){
-                        firstHighlight=document.querySelector('.place-meta strong');
-                    }
-                    if(!firstHighlight){
-                        firstHighlight=document.querySelector('.place-card strong');
-                    }
-                    if(firstHighlight){
-                        firstHighlight.scrollIntoView({behavior:'smooth',block:'center'});
-                    }
-                },300);
-            }
-        },500);
+        r.e.go(r.q);
     }
-    
-    function getSectionData(sectionId){
-        const map={
-            mustsee:()=>appData.mustsee||[],
-            passetto:()=>appData.passetto||[],
-            cardeto:()=>appData.cardeto||[],
-            porto:()=>(appData.porto&&appData.porto.points)?appData.porto.points:[],
-            beaches:()=>appData.beaches||[],
-            portonovo:()=>(appData.portonovo&&appData.portonovo.points)?appData.portonovo.points:[],
-            borghi:()=>appData.borghi||[],
-            parcheggi:()=>appData.parking||[],
-            restaurants:()=>appData.restaurants||[],
-            services:()=>{let all=[];if(appData.services?.supermarkets)all.push(...appData.services.supermarkets);if(appData.services?.other)all.push(...appData.services.other);return all;},
-            usefulinfo:()=>{let all=[];if(appData.usefulinfo?.gastronomy)all.push(...appData.usefulinfo.gastronomy);if(appData.usefulinfo?.nightlife)all.push(...appData.usefulinfo.nightlife);if(appData.usefulinfo?.shopping)all.push(...appData.usefulinfo.shopping);return all;}
-        };
-        return map[sectionId]?map[sectionId]():[];
+    function clearAndCloseSearch(){
+        currentSearchQuery=null;currentSearchResults=[];
+        hideSearchModal();
     }
-    
     function hideSearchModal(){
-        const modal=document.getElementById('search-modal');
-        const input=document.getElementById('search-input');
-        if(modal) modal.style.display='none';
-        if(input) input.value='';
-    }
-    
-    let currentSearchResults=[];
-    let currentSearchIndex=0;
-    
-    function resetSearch(){
-        currentSearchResults=[];
-        currentSearchIndex=0;
-        const modal=document.getElementById('search-modal');
+        const modal=document.getElementById('search-modal'),input=document.getElementById('search-input');
         if(modal)modal.style.display='none';
+        if(input)input.value='';
+        const list=document.getElementById('search-results-list'),counter=document.getElementById('search-counter');
+        if(list)list.innerHTML='';
+        if(counter)counter.textContent='';
     }
-    
-    function setLanguage(lang){
-        if(lang!==currentLang){
-            currentLang=lang;
-            resetSearch();
-            localStorage.setItem('guidaLang',lang);
-            renderContent();
-        }
-    }
+    // ===================== fine RICERCA =====================
 
     function renderSection(id){
         if(id==='contact')return renderContact();
@@ -1280,12 +1100,9 @@
         if(id==='restaurants')return renderRestaurants();
         if(id==='services')return renderServices();
         if(id==='parcheggi')return renderPlaceSection(appData.parking||[],'parcheggi');
-        if(id==='usefulinfo')return renderUsefulInfo();
-        if(id==='vicino')return renderPickerGrid(NEARBY_IDS);
-        if(id==='esplora')return renderPickerGrid(EXPLORE_IDS);
-        if(id==='info')return renderPickerGrid(INFO_IDS);
+        if(id==='vicino'){const B=getInfoBlocks();return renderPickerGrid(NEARBY_IDS)+B.sunset+B.dawn+B.shopping;}
+        if(id==='esplora')return renderPickerGrid(EXPLORE_IDS)+renderLinkUtili();
         if(id==='trasporti')return renderTrasporti();
-        if(id==='linkutili')return renderLinkUtili();
         if(id==='feedback')return renderFeedback();
         if(id==='conero')return renderConero();
         if(id==='portonovo')return renderPortonovo();
@@ -1593,20 +1410,53 @@
         if(window._toggleReach)window._toggleReach(window._activeReachTab||'auto');
     }
 
-    function renderApartment(){
-        const a=appData.apartment;
-        const r=a.reach||{};
-
-        // FIX 23/08/26: reachCardHtml/cards non erano mai definiti da nessuna parte —
-        // ReferenceError ad ogni apertura della sezione. Ricostruita usando i campi reali
-        // di appData.apartment e l'infrastruttura .reach-sub-btn/.reach-content già presente
-        // in CSS ed engine.js (window._toggleReach, attachReachListeners) ma mai alimentata.
-        const reachTabs=[
+    // V7.3.5: Appartamento in 3 schede (Arrivo · La casa · Partenza), nomi come nel Welcome Book.
+    // apartmentCards() è l'unica fonte delle card (usata sia dal render sia dalla ricerca).
+    function aptGroups(){
+        return [
+            {id:'arrivo',   icon:'🛬', label:tr('Arrivo','Arrival','Ankunft','Przyjazd')},
+            {id:'casa',     icon:'🏠', label:tr('La casa','The apartment','Die Wohnung','Mieszkanie')},
+            {id:'partenza', icon:'🛫', label:tr('Partenza','Departure','Abreise','Wyjazd')}
+        ];
+    }
+    function apartmentReachTabs(){
+        return [
             {key:'auto',   icon:'🚗', label:tr('Auto','Car','Auto','Samochód')},
             {key:'train',  icon:'🚆', label:tr('Treno','Train','Zug','Pociąg')},
             {key:'ferry',  icon:'⛴️', label:tr('Traghetto','Ferry','Fähre','Prom')},
             {key:'airport',icon:'✈️', label:tr('Aeroporto','Airport','Flughafen','Lotnisko')}
         ];
+    }
+    function apartmentCards(){
+        const a=appData.apartment;
+        const T=function(o){return o?tr(o.it,o.en,o.de,o.pl):'';};
+        return [
+            {key:'access',   group:'arrivo',   icon:'🚪', title:tr('Accesso e citofono','Access & intercom','Zugang & Gegensprechanlage','Dostęp i domofon'), body:T(a.access)},
+            {key:'keys',     group:'arrivo',   icon:'🔑', title:tr('Consegna chiavi','Key handover','Schlüsselübergabe','Przekazanie kluczy'), body:T(a.keys)},
+            {key:'checkin',  group:'arrivo',   icon:'🛬', title:tr('Check-in','Check-in','Check-in','Zameldowanie'), body:T(a.checkin)},
+            {key:'wifi',     group:'casa',     icon:'📶', title:tr('WiFi','WiFi','WLAN','WiFi'), body:T(a.wifi)},
+            {key:'elevator', group:'casa',     icon:'🛗', title:tr('Ascensore','Lift','Aufzug','Winda'), body:T(a.elevator)},
+            {key:'shutters', group:'casa',     icon:'🪟', title:tr('Persiane','Shutters','Fensterläden','Okiennice'), body:T(a.shutters)},
+            {key:'quiet',    group:'casa',     icon:'🤫', title:tr('Silenzio','Quiet hours','Ruhezeiten','Cisza nocna'), body:T(a.quietHours)},
+            {key:'recycling',group:'casa',     icon:'♻️', title:tr('Differenziata','Recycling','Mülltrennung','Segregacja odpadów'), body:T(a.recycling)},
+            {key:'water',    group:'casa',     icon:'🚰', title:tr('Acqua del rubinetto','Tap water','Leitungswasser','Woda z kranu'), body:T(a.water)},
+            {key:'checkout', group:'partenza', icon:'🛫', title:tr('Check-out','Check-out','Check-out','Wymeldowanie'), body:T(a.checkout)},
+            {key:'departure',group:'partenza', icon:'🧳', title:tr('Dopo il check-out','After check-out','Nach dem Check-out','Po wymeldowaniu'), body:T(a.departureNote)}
+        ].filter(function(c){return c.body;});
+    }
+    window._aptTab='arrivo';
+    window._toggleAptTab=function(group){
+        window._aptTab=group;
+        document.querySelectorAll('.apt-group').forEach(function(g){g.classList.toggle('active',g.dataset.group===group);});
+        document.querySelectorAll('.apt-tab-btn').forEach(function(b){const on=b.dataset.group===group;b.classList.toggle('active',on);b.setAttribute('aria-selected',on?'true':'false');});
+    };
+    function attachAptTabListeners(){
+        document.querySelectorAll('.apt-tab-btn').forEach(function(btn){btn.addEventListener('click',function(){window._toggleAptTab(this.dataset.group);});});
+    }
+
+    function renderApartment(){
+        const r=appData.apartment.reach||{};
+        const reachTabs=apartmentReachTabs();
 
         // window._reachTexts DEVE essere popolato qui, prima del render: attachReachListeners()
         // (chiamata da renderAll subito dopo l'inserimento nel DOM) legge subito da qui per
@@ -1619,23 +1469,20 @@
         if(!reachTabs.some(t=>t.key===window._activeReachTab))window._activeReachTab='auto';
 
         const reachTabsHtml=reachTabs.map(t=>'<button class="reach-sub-btn'+(t.key===window._activeReachTab?' active':'')+'" data-reach="'+t.key+'" aria-label="'+t.label+'">'+t.icon+' '+t.label+'</button>').join('');
-        const reachCardHtml='<div class="practical-block"><div class="practical-header"><span class="practical-icon" aria-hidden="true">🧭</span><span class="practical-title">'+tr('Come raggiungerci','How to reach us','Anreise','Jak do nas dotrzeć')+'</span></div><div class="practical-body"><div style="display:flex;gap:6px;margin-bottom:10px">'+reachTabsHtml+'</div><div class="reach-content" id="reach-content"></div></div></div>';
+        const reachCardHtml='<div class="practical-block" data-card="reach"><div class="practical-header"><span class="practical-icon" aria-hidden="true">🧭</span><span class="practical-title">'+tr('Come raggiungerci','How to reach us','Anreise','Jak do nas dotrzeć')+'</span></div><div class="practical-body"><div style="display:flex;gap:6px;margin-bottom:10px">'+reachTabsHtml+'</div><div class="reach-content" id="reach-content"></div></div></div>';
 
-        const cards=[
-            a.wifi       && {icon:'📶', title:tr('WiFi','WiFi','WLAN','WiFi'), body:tr(a.wifi.it,a.wifi.en,a.wifi.de,a.wifi.pl)},
-            a.access     && {icon:'🚪', title:tr('Accesso e citofono','Access & intercom','Zugang & Gegensprechanlage','Dostęp i domofon'), body:tr(a.access.it,a.access.en,a.access.de,a.access.pl)},
-            a.keys       && {icon:'🔑', title:tr('Consegna chiavi','Key handover','Schlüsselübergabe','Przekazanie kluczy'), body:tr(a.keys.it,a.keys.en,a.keys.de,a.keys.pl)},
-            a.checkin    && {icon:'🛬', title:tr('Check-in','Check-in','Check-in','Zameldowanie'), body:tr(a.checkin.it,a.checkin.en,a.checkin.de,a.checkin.pl)},
-            a.checkout   && {icon:'🛫', title:tr('Check-out','Check-out','Check-out','Wymeldowanie'), body:tr(a.checkout.it,a.checkout.en,a.checkout.de,a.checkout.pl)},
-            a.elevator   && {icon:'🛗', title:tr('Ascensore','Lift','Aufzug','Winda'), body:tr(a.elevator.it,a.elevator.en,a.elevator.de,a.elevator.pl)},
-            a.shutters   && {icon:'🪟', title:tr('Persiane','Shutters','Fensterläden','Okiennice'), body:tr(a.shutters.it,a.shutters.en,a.shutters.de,a.shutters.pl)},
-            a.quietHours && {icon:'🤫', title:tr('Silenzio','Quiet hours','Ruhezeiten','Cisza nocna'), body:tr(a.quietHours.it,a.quietHours.en,a.quietHours.de,a.quietHours.pl)},
-            a.recycling  && {icon:'♻️', title:tr('Differenziata','Recycling','Mülltrennung','Segregacja odpadów'), body:tr(a.recycling.it,a.recycling.en,a.recycling.de,a.recycling.pl)},
-            a.water      && {icon:'🚰', title:tr('Acqua del rubinetto','Tap water','Leitungswasser','Woda z kranu'), body:tr(a.water.it,a.water.en,a.water.de,a.water.pl)}
-        ].filter(Boolean);
-
-        let html=reachCardHtml;
-        for(let i=0;i<cards.length;i++)html+='<div class="card"><div class="card-header"><span class="card-header-icon" aria-hidden="true">'+cards[i].icon+'</span><span class="card-title">'+cards[i].title+'</span></div><div class="card-body">'+cards[i].body+'</div></div>';
+        const groups=aptGroups(), cards=apartmentCards();
+        if(!groups.some(g=>g.id===window._aptTab))window._aptTab='arrivo';
+        const tabsHtml='<div class="apt-tabs" role="tablist">'+groups.map(g=>'<button class="apt-tab-btn'+(g.id===window._aptTab?' active':'')+'" data-group="'+g.id+'" role="tab" aria-selected="'+(g.id===window._aptTab?'true':'false')+'">'+g.icon+' '+g.label+'</button>').join('')+'</div>';
+        let html=tabsHtml;
+        groups.forEach(g=>{
+            html+='<div class="apt-group'+(g.id===window._aptTab?' active':'')+'" data-group="'+g.id+'">';
+            if(g.id==='arrivo')html+=reachCardHtml;
+            cards.filter(c=>c.group===g.id).forEach(c=>{
+                html+='<div class="card" data-card="'+c.key+'"><div class="card-header"><span class="card-header-icon" aria-hidden="true">'+c.icon+'</span><span class="card-title">'+c.title+'</span></div><div class="card-body">'+resolveGotoLinks(c.body)+'</div></div>';
+            });
+            html+='</div>';
+        });
         return html;
     }
 
@@ -1648,7 +1495,7 @@
 
         // Mappa + lista numerata, stesso pattern delle altre sezioni-luogo
         const btns=places.map((p,i)=>{const price=p.price?' '+p.price:'';return'<button class="place-btn-mini" data-index="'+i+'" aria-label="'+getName(p)+'">'+(i+1)+'. '+p.emoji+' '+getName(p)+price+'</button>';}).join('');
-        let html='<div class="map-list-wrap"><div id="sectionMap" class="section-map-el" role="application" aria-label="Mappa dei ristoranti"></div><div class="place-btn-col">'+starBtnHtml()+btns+'</div></div>';
+        let html=getInfoBlocks().gastro+'<div class="map-list-wrap"><div id="sectionMap" class="section-map-el" role="application" aria-label="Mappa dei ristoranti"></div><div class="place-btn-col">'+starBtnHtml()+btns+'</div></div>';
         return html;
     }
 
@@ -1751,13 +1598,16 @@
         for(let i=0;i<t.length;i++){
             const item=t[i];
             const body=resolveGotoLinks(tr(item.itBody,item.enBody,item.deBody,item.plBody));
-            html+='<div class="practical-block"><div class="practical-header"><span class="practical-icon" aria-hidden="true">'+item.icon+'</span><span class="practical-title">'+tr(item.it,item.en,item.de,item.pl)+'</span></div><div class="practical-body">'+body+'</div></div>';
+            html+='<div class="practical-block" data-tblock="'+i+'"><div class="practical-header"><span class="practical-icon" aria-hidden="true">'+item.icon+'</span><span class="practical-title">'+tr(item.it,item.en,item.de,item.pl)+'</span></div><div class="practical-body">'+body+'</div></div>';
         }
         return html;
     }
 
-    function renderUsefulInfo(){
-        let html='';
+    // V7.3.5: ex renderUsefulInfo. La sezione "Informazioni utili" è sciolta: i blocchi
+    // vengono restituiti separati e collocati dove servono all'ospite (Ristoranti, Vicino a piedi).
+    // "Quando visitare Ancona" eliminato su richiesta.
+    function getInfoBlocks(){
+        const B={};
 
         function practicalBlock(icon,title,brief,detail,tip){
             let h='<div class="practical-block"><div class="practical-header"><span class="practical-icon" aria-hidden="true">'+icon+'</span><span class="practical-title">'+title+'</span></div><div class="practical-body">';
@@ -1769,7 +1619,7 @@
         }
 
 
-        html+=practicalBlock('🛍️',
+        B.shopping=practicalBlock('🛍️',
             tr('Shopping','Shopping','Einkaufen','Zakupy'),
             tr('Il centro di Ancona è ideale per una passeggiata tra negozi, boutique, librerie e botteghe storiche. Accanto ai grandi marchi troverai le bancarelle del mercato e attività locali che raccontano il carattere della città.',
                'Ancona\'s centre is ideal for a stroll among shops, boutiques, bookshops and historic workshops. Alongside major brands you\'ll find market stalls and local businesses that reflect the character of the city.',
@@ -1798,17 +1648,17 @@
                'Butelka Rosso Conero i Verdicchio wraz z próżniowo pakowanymi oliwkami ascolana to autentyczne pamiątki.');
             const hostTipTxt=tr(g.hostTip.it,g.hostTip.en,g.hostTip.de,g.hostTip.pl);
 
-            let h='<div class="practical-block"><div class="practical-header"><span class="practical-icon" aria-hidden="true">🎁</span><span class="practical-title">'+tr('Prodotti tipici e Gastronomia','Local Products & Gastronomy','Lokale Produkte & Gastronomie','Produkty regionalne i gastronomia')+'</span></div><div class="practical-body">';
+            let h='<div class="practical-block"><div class="practical-body"><button class="place-deep-toggle" onclick="(function(btn){btn.classList.toggle(\'open\');var b=document.getElementById(\'gastroDeep\');b.classList.toggle(\'open\');btn.setAttribute(\'aria-expanded\',b.classList.contains(\'open\'));this})(this)" aria-expanded="false">🎁 '+tr('Prodotti tipici e Gastronomia','Local Products & Gastronomy','Lokale Produkte & Gastronomie','Produkty regionalne i gastronomia')+'</button><div class="place-deep-body" id="gastroDeep">';
             h+='<div class="practical-brief">📍 '+introTxt+'</div>';
             h+='<div class="practical-detail">📖 '+productsDetail+'</div>';
             h+='<div style="font-weight:600;font-size:.78rem;color:var(--navy);margin:10px 0 6px">🍲 '+tr('Piatti tipici da assaggiare','Local dishes to try','Typische Gerichte zum Probieren','Typowe dania do spróbowania')+'</div>';
             for(let i=0;i<g.dishes.length;i++){const d=g.dishes[i];h+='<div style="margin-bottom:8px"><div style="font-weight:600;font-size:.8rem;color:var(--navy)">'+d.emoji+' '+d.name+'</div><div style="font-size:.75rem;color:var(--muted);margin-top:2px;line-height:1.45">'+tr(d.it,d.en,d.de,d.pl)+'</div></div>';}
             h+='<div class="practical-tip"><strong>💡 '+tr('Consiglio dell\'host','Host tip','Tipp des Gastgebers','Porada gospodarza')+'</strong>'+shoppingTip+'<br><br>'+hostTipTxt+'</div>';
-            h+='</div></div>';
-            html+=h;
+            h+='</div></div></div>';
+            B.gastro=h;
         })();
 
-        html+=practicalBlock('🌅',
+        B.sunset=practicalBlock('🌅',
             tr('Tramonti da non perdere','Sunsets not to miss','Sonnenuntergänge, die man nicht verpassen sollte','Zachody słońca, których nie można przegapić'),
             tr('Ancona è anche la città dove il sole sorge e tramonta sul mare e offre alcuni punti panoramici davvero spettacolari, perfetti per iniziare o concludere la giornata.',
                'Ancona is also a city where the sun rises and sets over the sea, offering some truly spectacular viewpoints, perfect for starting or ending the day.',
@@ -1819,7 +1669,7 @@
                'Empfohlene Orte für den Sonnenuntergang: Colle Guasco, Parco del Cardeto, Belvedere Casanova in Capodimonte, Bar Giuliani, Bar Amarcord.',
                'Polecane miejsca na zachód słońca: Colle Guasco, Parco del Cardeto, Belvedere Casanova w Capodimonte, Bar Giuliani, Bar Amarcord.'));
 
-        html+=practicalBlock('🌄',
+        B.dawn=practicalBlock('🌄',
             tr('Alba al Passetto','Dawn at the Passetto','Sonnenaufgang am Passetto','Świt na Passetto'),
             tr('Assistere all\'<button class="inline-photo-link" onclick="openLightbox(\'alba.webp\')">alba</button> dal Passetto è una delle esperienze più suggestive che Ancona possa offrire.',
                'Watching the dawn from the Passetto is one of the most evocative experiences Ancona can offer.',
@@ -1830,22 +1680,8 @@
                'Dank der besonderen Lage der Stadt geht die Sonne bei Blick nach Osten direkt aus dem Meer auf und erzeugt spektakuläre Lichtspiele auf der Klippe.',
                'Dzięki szczególnemu położeniu miasta, patrząc o świcie na wschód, słońce wschodzi bezpośrednio z morza, tworząc spektakularne gry świateł na klifie.'));
 
-        html+=practicalBlock('📅',
-            tr('Quando visitare Ancona','When to visit Ancona','Wann man Ancona besuchen sollte','Kiedy odwiedzić Ankonę'),
-            tr('Ancona è piacevole tutto l\'anno, ma ogni stagione offre esperienze diverse.',
-               'Ancona is pleasant all year round, but each season offers different experiences.',
-               'Ancona ist das ganze Jahr über angenehm, doch jede Jahreszeit bietet andere Erlebnisse.',
-               'Ankona jest przyjemna przez cały rok, ale każda pora roku oferuje inne doznania.'),
-            tr('Primavera è ideale per escursioni, passeggiate e visite culturali. Estate è perfetta per spiagge, mare e serate all\'aperto. Autunno regala colori splendidi sul Conero ed è il periodo migliore per l\'enogastronomia. Inverno permette di visitare la città con tranquillità, senza l\'affollamento turistico.',
-               'Spring is ideal for excursions, walks and cultural visits. Summer is perfect for beaches, the sea and evenings outdoors. Autumn brings splendid colours to the Conero and is the best period for food and wine. Winter lets you visit the city peacefully, without crowds.',
-               'Frühling: ideal für Ausflüge und Kultur. Sommer: perfekt für Strand und Meer. Herbst: herrliche Farben am Conero, beste Zeit für Wein & Gastronomie. Winter: ruhiger Stadtbesuch ohne Touristenmassen.',
-               'Wiosna: idealna na wycieczki i kulturę. Lato: idealne na plaże i morze. Jesień: piękne kolory na Conero, najlepszy czas na wino i gastronomię. Zima: spokojne zwiedzanie bez tłumów.'),
-            tr('Se puoi scegliere, maggio, giugno e settembre rappresentano probabilmente il miglior equilibrio tra clima, mare e tranquillità.',
-               'If you can choose, May, June and September probably offer the best balance between climate, sea and tranquillity.',
-               'Wenn möglich, bieten Mai, Juni und September das beste Gleichgewicht zwischen Klima, Meer und Ruhe.',
-               'Jeśli możesz wybrać, maj, czerwiec i wrzesień oferują najlepszą równowagę między klimatem, morzem a spokojem.'));
-
-        return html;
+        ['shopping','sunset','dawn','gastro'].forEach(function(k){ if(B[k]) B[k]=B[k].replace('<div class="practical-block"','<div class="practical-block" data-tip="'+k+'"'); });
+        return B;
     }
 
     function selectServiceItem(i){
@@ -1856,7 +1692,7 @@
 
     function renderContact(){
         const fp=HOST_PHONE.replace(/(\d{3})(\d{3})(\d{4})/,'$1 $2 $3');
-        return'<div class="contact-card"><div class="contact-label">📞 '+tr('Host disponibile su WhatsApp','Host available on WhatsApp','Gastgeber auf WhatsApp erreichbar','Gospodarz dostępny na WhatsAppie')+'</div><div class="contact-number">'+fp+'</div><div class="contact-btns"><a href="https://wa.me/39'+HOST_PHONE+'" target="_blank" rel="noopener noreferrer" class="btn-wa" aria-label="Contatta su WhatsApp">💬 WhatsApp</a><a href="tel:+39'+HOST_PHONE+'" class="btn-call" aria-label="Chiama">📞 '+tr('Chiama','Call','Anrufen','Zadzwoń')+'</a></div><div class="contact-email">✉️ <a href="mailto:'+HOST_EMAIL+'">'+HOST_EMAIL+'</a></div><div style="margin-top:14px;display:flex;flex-wrap:wrap;justify-content:center;gap:16px"><a href="'+appData.social.instagram+'" target="_blank" rel="noopener noreferrer" class="social-link">📷 Instagram</a><a href="'+appData.social.facebook+'" target="_blank" rel="noopener noreferrer" class="social-link">📘 Facebook</a><a href="'+appData.social.signal+'" target="_blank" rel="noopener noreferrer" class="social-link">🔒 Signal</a><a href="'+appData.social.telegram+'" target="_blank" rel="noopener noreferrer" class="social-link">✈️ Telegram</a></div></div><div class="emerg-card"><div class="card-header"><span class="card-header-icon" aria-hidden="true">🚨</span><span class="card-title">'+tr('Numeri di emergenza','Emergency numbers','Notrufnummern','Numery alarmowe')+'</span></div><div class="emerg-row"><span class="emerg-num">🚨 112</span><span class="emerg-desc">'+tr('Emergenza generale','General emergency','Allgemeiner Notruf','Ogólne zagrożenie')+'</span></div><div class="emerg-row"><span class="emerg-num">🚓 113</span><span class="emerg-desc">'+tr('Polizia','Police','Polizei','Policja')+'</span></div><div class="emerg-row"><span class="emerg-num">🚑 118</span><span class="emerg-desc">'+tr('Emergenza sanitaria','Medical emergency','Medizinischer Notfall','Nagły wypadek medyczny')+'</span></div><div class="emerg-row"><span class="emerg-num">🏥 071 5961</span><span class="emerg-desc">'+tr('Ospedale Riuniti – Pronto Soccorso','Ospedale Riuniti – A&amp;E','Ospedale Riuniti – Notaufnahme','Szpital Riuniti – Izba przyjęć')+'</span></div><div class="emerg-row"><span class="emerg-num">💊</span><span class="emerg-desc"><a href="https://www.farmaciediturno.org/comune.asp?cod=42002" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">'+tr('Farmacia di turno','Duty pharmacy','Diensthabende Apotheke','Apteka dyżurna')+'</a></span></div><div class="emerg-row"><span class="emerg-num">🚕 071 43321</span><span class="emerg-desc">Radiotaxi Ancona (24h)</span></div></div>';
+        return'<div class="contact-card"><div class="contact-label">💬 '+tr('Sempre disponibile su WhatsApp, rispondo appena posso','Always available on WhatsApp – I reply as soon as I can','Immer auf WhatsApp erreichbar – ich antworte, sobald ich kann','Zawsze dostępny na WhatsAppie – odpowiadam, jak tylko mogę')+'</div><div class="contact-number">'+fp+'</div><div class="contact-btns"><a href="https://wa.me/39'+HOST_PHONE+'" target="_blank" rel="noopener noreferrer" class="btn-wa" aria-label="Contatta su WhatsApp">💬 WhatsApp</a></div><div class="contact-email">✉️ <a href="mailto:'+HOST_EMAIL+'">'+HOST_EMAIL+'</a></div><div style="margin-top:14px;display:flex;flex-wrap:wrap;justify-content:center;gap:16px"><a href="'+appData.social.instagram+'" target="_blank" rel="noopener noreferrer" class="social-link">📷 Instagram</a><a href="'+appData.social.facebook+'" target="_blank" rel="noopener noreferrer" class="social-link">📘 Facebook</a><a href="'+appData.social.signal+'" target="_blank" rel="noopener noreferrer" class="social-link">🔒 Signal</a><a href="'+appData.social.telegram+'" target="_blank" rel="noopener noreferrer" class="social-link">✈️ Telegram</a></div></div><div class="emerg-card"><div class="card-header"><span class="card-header-icon" aria-hidden="true">🚨</span><span class="card-title">'+tr('Numeri di emergenza','Emergency numbers','Notrufnummern','Numery alarmowe')+'</span></div><div class="emerg-row"><span class="emerg-num">🚨 <a href="tel:112" style="color:inherit;text-decoration:underline">112</a></span><span class="emerg-desc">'+tr('Emergenza generale','General emergency','Allgemeiner Notruf','Ogólne zagrożenie')+'</span></div><div class="emerg-row"><span class="emerg-num">🚓 <a href="tel:113" style="color:inherit;text-decoration:underline">113</a></span><span class="emerg-desc">'+tr('Polizia','Police','Polizei','Policja')+'</span></div><div class="emerg-row"><span class="emerg-num">🚑 <a href="tel:118" style="color:inherit;text-decoration:underline">118</a></span><span class="emerg-desc">'+tr('Emergenza sanitaria','Medical emergency','Medizinischer Notfall','Nagły wypadek medyczny')+'</span></div><div class="emerg-row"><span class="emerg-num">🏥 <a href="tel:0715961" style="color:inherit;text-decoration:underline">071 5961</a></span><span class="emerg-desc">'+tr('Ospedale Riuniti – Pronto Soccorso','Ospedale Riuniti – A&amp;E','Ospedale Riuniti – Notaufnahme','Szpital Riuniti – Izba przyjęć')+'</span></div><div class="emerg-row"><span class="emerg-num">💊</span><span class="emerg-desc"><a href="https://www.farmaciediturno.org/comune.asp?cod=42002" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">'+tr('Farmacia di turno','Duty pharmacy','Diensthabende Apotheke','Apteka dyżurna')+'</a></span></div><div class="emerg-row"><span class="emerg-num">🚕 <a href="tel:07143321" style="color:inherit;text-decoration:underline">071 43321</a></span><span class="emerg-desc">Radiotaxi Ancona (24h)</span></div></div>';
     }
 
     // V7.3.4-755: "Link utili" spostato da Contatti a una propria sotto-sezione di
@@ -1864,7 +1700,7 @@
     // INFO_IDS e NO_GPS_SECTIONS, non in HOME_NAV_IDS). Riusa esattamente la stessa
     // struttura card/link-row che aveva in Contatti, solo spostata.
     function renderLinkUtili(){
-        return '<div class="card"><div class="card-header"><span class="card-header-icon" aria-hidden="true">🔗</span><span class="card-title">'+tr('Link utili','Useful links','Nützliche Links','Przydatne linki')+'</span></div><div class="card-body" style="padding:0"><div class="link-row"><span class="link-icon" aria-hidden="true">📰</span><div class="link-info"><div class="link-name">Ufficio turistico – Edicola Piazza Roma</div><div class="link-desc">'+tr('Proprio davanti al portone','Right in front of the entrance','Direkt vor dem Eingang','Tuż przed wejściem')+'</div></div><a href="'+getMapLink('JG97+66 Ancona, Provincia di Ancona',true)+'" target="_blank" rel="noopener noreferrer" class="link-action" aria-label="Mappa Edicola">🗺️ '+tr('Mappa','Map','Karte','Mapa')+'</a></div><div class="link-row"><span class="link-icon" aria-hidden="true">🌐</span><div class="link-info"><div class="link-name">anconatourism.it</div><div class="link-desc">'+tr('Portale turistico ufficiale di Ancona','Official Ancona tourism portal','Offizielles Tourismusportal von Ancona','Oficjalny portal turystyczny Ankony')+'</div></div><a href="https://anconatourism.it" target="_blank" rel="noopener noreferrer" class="link-action" aria-label="Apri portale turistico">↗</a></div><div class="link-row"><span class="link-icon" aria-hidden="true">🌐</span><div class="link-info"><div class="link-name">letsmarche.it</div><div class="link-desc">'+tr('Portale ufficiale del turismo della Regione Marche','Official tourism portal of the Marche Region','Offizielles Tourismusportal der Region Marken','Oficjalny portal turystyczny Regionu Marche')+'</div></div><a href="https://letsmarche.it" target="_blank" rel="noopener noreferrer" class="link-action" aria-label="Apri letsmarche.it">↗</a></div></div></div>';
+        return '<div class="card" data-tip="links"><div class="card-header"><span class="card-header-icon" aria-hidden="true">🔗</span><span class="card-title">'+tr('Link utili','Useful links','Nützliche Links','Przydatne linki')+'</span></div><div class="card-body" style="padding:0"><div class="link-row"><span class="link-icon" aria-hidden="true">📰</span><div class="link-info"><div class="link-name">Ufficio turistico – Edicola Piazza Roma</div><div class="link-desc">'+tr('Proprio davanti al portone','Right in front of the entrance','Direkt vor dem Eingang','Tuż przed wejściem')+'</div></div><a href="'+getMapLink('JG97+66 Ancona, Provincia di Ancona',true)+'" target="_blank" rel="noopener noreferrer" class="link-action" aria-label="Mappa Edicola">🗺️ '+tr('Mappa','Map','Karte','Mapa')+'</a></div><div class="link-row"><span class="link-icon" aria-hidden="true">🌐</span><div class="link-info"><div class="link-name">anconatourism.it</div><div class="link-desc">'+tr('Portale turistico ufficiale di Ancona','Official Ancona tourism portal','Offizielles Tourismusportal von Ancona','Oficjalny portal turystyczny Ankony')+'</div></div><a href="https://anconatourism.it" target="_blank" rel="noopener noreferrer" class="link-action" aria-label="Apri portale turistico">↗</a></div><div class="link-row"><span class="link-icon" aria-hidden="true">🌐</span><div class="link-info"><div class="link-name">letsmarche.it</div><div class="link-desc">'+tr('Portale ufficiale del turismo della Regione Marche','Official tourism portal of the Marche Region','Offizielles Tourismusportal der Region Marken','Oficjalny portal turystyczny Regionu Marche')+'</div></div><a href="https://letsmarche.it" target="_blank" rel="noopener noreferrer" class="link-action" aria-label="Apri letsmarche.it">↗</a></div></div></div>';
     }
 
     // V7.3.1 10/09/26: sezione dedicata Feedback — tile propria in fondo alla home
@@ -1960,7 +1796,7 @@
     // meta-version legato al ciclo di vita del service worker (quello scatta solo quando
     // il SW si attiva). Questo gira ad ogni apertura dell'app E ogni volta che torna in
     // primo piano da sfondo — il caso reale di "tocco l'icona di un'app già aperta".
-    const BUILD_NUMBER = 755;
+    const BUILD_NUMBER = 756;
     let _lastBuildCheck = 0;
     async function checkBuildNumber(){
         if(_reloading)return;

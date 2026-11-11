@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<!-- Appartamento Ancona Centro - Guida Ospiti V7.3.4-755 | 02/10/26 -->
+<!-- Appartamento Ancona Centro - Guida Ospiti V8.0-756 | 11/11/26 -->
 <html lang="it">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="version" content="V7.3.4-755">
-    <title>Ancona Centro · Guida Ospiti V7.3.4-755 · 02/10/26</title>
+    <meta name="version" content="V8.0-756">
+    <title>Ancona Centro · Guida Ospiti V8.0-756 · 11/11/26</title>
     <link rel="manifest" href="./manifest.json">
     <meta name="theme-color" content="#0B1F33">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -14,7 +14,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="https://raw.githubusercontent.com/anconacentro2025/Guida-v-4.0/main/img/icon-512.png">
     <meta name="apple-mobile-web-app-title" content="Ancona Guide">
     <link rel="icon" type="image/png" sizes="192x192" href="https://raw.githubusercontent.com/anconacentro2025/Guida-v-4.0/main/img/icon-192.png">
-    <meta property="og:title" content="Appartamento Ancona Centro · Guida V7.3.4-755 · 02/10/26">
+    <meta property="og:title" content="Appartamento Ancona Centro · Guida V8.0-756 · 11/11/26">
     <meta property="og:description" content="La tua guida digitale per scoprire Ancona passo dopo passo. Itinerari consigliati, ristoranti e info utili.">
     <meta property="og:image" content="https://raw.githubusercontent.com/anconacentro2025/Guida-v-4.0/main/img/home.jpg">
     <meta property="og:type" content="website">
@@ -267,6 +267,11 @@
         @keyframes gpsPulse{0%{transform:scale(.5);opacity:1}100%{transform:scale(1.9);opacity:0}}
         .reach-sub-btn{flex:1;border:1px solid var(--border);padding:8px 4px;border-radius:8px;font-size:.72rem;font-weight:500;transition:all .2s;outline:none;background:var(--bg);color:var(--text)}
         .reach-sub-btn.active{background:var(--navy);color:var(--white);font-weight:600}
+        .apt-tabs{display:flex;gap:6px;margin-bottom:2px}
+        .apt-tab-btn{flex:1;border:1px solid var(--border);padding:9px 4px;border-radius:8px;font-size:.74rem;font-weight:500;transition:all .2s;outline:none;background:var(--bg);color:var(--text)}
+        .apt-tab-btn.active{background:var(--navy);color:var(--white);font-weight:600}
+        .apt-group{display:none;flex-direction:column;gap:10px}
+        .apt-group.active{display:flex}
         .reach-content{font-size:.82rem;line-height:1.6;color:var(--text)}
         .hours-badge{display:inline-flex;align-items:center;gap:4px;font-size:.65rem;font-weight:600;padding:2px 8px;border-radius:10px;margin-top:4px}
         .price-badge{display:inline-block;white-space:nowrap;font-size:.7rem;font-weight:600;color:var(--navy-3);background:rgba(212,175,55,.15);padding:1px 7px;border-radius:8px;margin-left:8px;letter-spacing:.04em;vertical-align:middle}
@@ -287,11 +292,6 @@
         .pc-alert-title{font-weight:600;font-size:.72rem;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
         .pc-alert-desc{font-size:.6rem;color:rgba(255,255,255,.65);margin-top:1px}
         .pc-alert-link{font-size:.62rem;background:rgba(255,255,255,.18);padding:3px 9px;border-radius:12px;white-space:nowrap;align-self:flex-start}
-        .cultura2028-banner{display:flex;align-items:center;gap:12px;background:linear-gradient(135deg,#0B1F33 0%,#1a3a5c 100%);border-radius:10px;padding:11px 14px;margin:8px 16px 0;border:1px solid rgba(200,164,90,.45);text-decoration:none;color:var(--white)}
-        .cultura2028-emoji{font-size:1.6rem;flex-shrink:0}
-        .cultura2028-title{font-family:'Cormorant Garamond',serif;font-size:1rem;font-weight:600;color:var(--gold);line-height:1.2}
-        .cultura2028-sub{font-size:.67rem;color:rgba(255,255,255,.6);margin-top:2px}
-        .cultura2028-arrow{margin-left:auto;font-size:.8rem;color:rgba(200,164,90,.6);flex-shrink:0}
         .meteo-left{display:flex;align-items:center;gap:10px}
         .meteo-icon{font-size:1.6rem}
         .meteo-temp{font-family:'Cormorant Garamond',serif;font-size:1.5rem;font-weight:600;color:var(--gold-2)}
@@ -341,14 +341,12 @@
     <div id="search-modal" class="search-modal" style="display:none">
         <div class="search-modal-content">
             <div class="search-modal-header">
-                <input type="text" id="search-input" class="search-input" placeholder="Cerca..." onkeyup="globalSearch(this.value)">
+                <input type="text" id="search-input" class="search-input" placeholder="Cerca..." oninput="globalSearch(this.value)">
                 <button class="search-close-btn" onclick="clearAndCloseSearch()">✕</button>
             </div>
             <div id="search-results-list" class="search-results-list"></div>
             <div class="search-modal-footer">
                 <span id="search-counter">0</span>
-                <button class="search-nav-btn" onclick="currentSearchIndex=Math.max(0,currentSearchIndex-1);updateSearchDisplay()">◀ Prev</button>
-                <button class="search-nav-btn" onclick="currentSearchIndex=Math.min(currentSearchResults.length-1,currentSearchIndex+1);updateSearchDisplay()">Next ▶</button>
             </div>
         </div>
     </div>
@@ -371,7 +369,7 @@
                     <button class="lang-btn" id="btn-de" role="radio" aria-checked="false" aria-label="Deutsch">DE</button>
                     <button class="lang-btn" id="btn-pl" role="radio" aria-checked="false" aria-label="Polski">PL</button>
                 </div>
-                <div class="version-info">V7.3.4-755 · <span id="release-time">02/10/26</span></div>
+                <div class="version-info">V8.0-756 · <span id="release-time">11/11/26</span></div>
             </div>
         </div>
     </header>
@@ -398,7 +396,7 @@
     </div>
 
 
-    <div class="copyright-footer">© 2026 Appartamento Ancona Centro · Guida V7.3.4-755 · 02/10/26 · All rights reserved</div>
+    <div class="copyright-footer">© 2026 Appartamento Ancona Centro · Guida V8.0-756 · 11/11/26 · All rights reserved</div>
 
     <!-- BANNER AGGIORNAMENTO SW -->
     <div id="sw-update-banner" role="alert" aria-live="polite">
